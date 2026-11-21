@@ -240,7 +240,7 @@ git clone https://github.com/PerpetualBeta/jorvik-release.git
 git clone https://github.com/PerpetualBeta/MenuTidy.git
 cd MenuTidy
 gmake build
-open.build/MenuTidy.app
+open .build/MenuTidy.app
 ```
 
 ## Troubleshooting
