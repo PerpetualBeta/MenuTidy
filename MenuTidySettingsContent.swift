@@ -3,7 +3,8 @@ import ApplicationServices
 
 /// App-specific settings sections shown inside JorvikSettingsView:
 ///  - Auto-Collapse (enable + delay)
-///  - Permissions (Accessibility status + grant button)
+///  - The app-control permission (JorvikKit's standard section; the caption
+///    below says what it is for on this Mac)
 ///  - Menu Bar Icon (JorvikKit's standard pill settings)
 ///
 /// Accessibility is needed for two different reasons depending on the OS, and
@@ -23,49 +24,18 @@ struct MenuTidySettingsContent: View {
     var onPillChanged: () -> Void
     var onAutoCollapseChanged: () -> Void
 
-    /// Kept current by JorvikKit — see `JorvikPermissionWatcher` for why a permission row
-    /// needs a watcher rather than a read, and why reading it more often makes it worse.
-    @StateObject private var accessibility = JorvikPermissionWatcher.accessibility()
-
     var body: some View {
         MenuTidyAutoCollapseSettings(onChanged: onAutoCollapseChanged)
 
-        Section("Permissions") {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Accessibility")
-                    Spacer()
-                    if accessibility.isGranted {
-                        Label("Granted", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
-                    } else {
-                        Button("Grant Access") {
-                            JorvikPermissionWatcher.promptForAccessibility()
-                        }
-                        .font(.caption)
-                    }
-                }
-                Text(accessibilityReason)
-                    .font(.caption)
-                    .foregroundStyle(accessibility.isGranted ? .secondary : .primary)
-            }
-        }
+        AccessibilityPermissionSettings(
+            appName: "MenuTidy",
+            purpose: "works out which icons sit left of the collapse chevron, so it needs the full grant; without it MenuTidy cannot collapse at all.",
+            caption: MenuBarRestriction.isAvailable
+                ? "Required: this is how MenuTidy works out which icons sit left of the chevron; collapsing does nothing without it."
+                : "Needed only by Reveal Hidden Icons. Collapsing works without it."
+        )
 
         MenuBarPillSettings(onChanged: onPillChanged)
-    }
-
-    /// Says what the permission is actually for on this Mac. On macOS 27 it is
-    /// required for the app to work at all, so the wording is blunter.
-    private var accessibilityReason: String {
-        if MenuBarRestriction.isAvailable {
-            return accessibility.isGranted
-                ? "Used to work out which icons sit to the left of the chevron."
-                : "Required. Without it MenuTidy cannot tell which icons to hide, so collapsing does nothing."
-        }
-        return accessibility.isGranted
-            ? "Used by Reveal Hidden Icons to list icons hidden behind the notch."
-            : "Needed only by Reveal Hidden Icons. Collapsing works without it."
     }
 }
 

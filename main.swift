@@ -648,12 +648,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// permission still is not there, explain and offer to open the pane
     /// directly, which is the only route back.
     private func requestAccessibilityForCollapse() {
-        // Deliberately does NOT also call promptForAccessibility(). That shows
-        // the system dialog, which macOS displays only once per app — so on a
-        // first run the user got two dialogs stacked on each other, and on every
-        // run after that the system one silently did nothing. One dialog that
-        // always appears and always offers a route is better than two that
-        // sometimes do.
+        // Deliberately does NOT also call promptForAccessibility() below
+        // macOS 27.3. There it shows the system dialog, which macOS displays
+        // only once per app — so on a first run the user got two dialogs
+        // stacked on each other, and on every run after that the system one
+        // silently did nothing. One dialog that always appears and always
+        // offers a route is better than two that sometimes do.
+        //
+        // On 27.3+ the call is pure registration (the dialog is gone), and it
+        // is what puts MenuTidy under Recently Requested in the pane's + menu.
+        // Without it the user lands in the pane with no way to find the app.
+        if JorvikPermissionWatcher.usesProtectionOverride {
+            JorvikPermissionWatcher.promptForAccessibility()
+        }
         let alert = NSAlert()
         alert.messageText = "MenuTidy needs Accessibility to collapse the menu bar"
         alert.informativeText = """
