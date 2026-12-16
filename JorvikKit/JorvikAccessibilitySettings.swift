@@ -24,6 +24,12 @@ import SwiftUI
 /// Every app supplies its own `purpose` sentence. That sentence is the whole
 /// point of the sheet: it tells the user what their Mac is being asked to
 /// surrender, in this app's terms.
+///
+/// All strings the user sees go through `L10n`, so a localised app can
+/// translate the section with the keys it already uses for its old row
+/// (`settings.permission_granted`, `settings.grant_access`) and every other
+/// app falls back to the English defaults. Every app vendoring this file must
+/// also vendor `JorvikLocalization.swift`.
 public struct AccessibilityPermissionSettings: View {
     @StateObject private var accessibility = JorvikPermissionWatcher.accessibility()
     @State private var showingExplainer = false
@@ -36,7 +42,8 @@ public struct AccessibilityPermissionSettings: View {
     /// grant."
     public let purpose: String
     /// Row label. Most apps say "Accessibility"; RainbowApple says
-    /// "Menu-bar control" because it names what the grant does.
+    /// "Menu-bar control" because it names what the grant does. A localised
+    /// app passes its own `L10n.string` result here.
     public var rowLabel: String = "Accessibility"
     /// Optional caption under the row, shown on every macOS version.
     public var caption: String?
@@ -69,7 +76,10 @@ public struct AccessibilityPermissionSettings: View {
                     .foregroundStyle(.secondary)
             }
             if accessibility.isLimited {
-                Text(limitedCaption ?? "Chosen apps only. The full grant is required: remove this entry and grant Override System Protections.")
+                Text(limitedCaption ?? L10n.string(
+                    "accessibility.limited_caption",
+                    defaultValue: "Chosen apps only. The full grant is required: remove this entry and grant Override System Protections."
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -82,17 +92,23 @@ public struct AccessibilityPermissionSettings: View {
     @ViewBuilder
     private var statusView: some View {
         if accessibility.isGranted && !accessibility.isLimited {
-            Label("Granted", systemImage: "checkmark.circle.fill")
+            Label(
+                L10n.string("settings.permission_granted", defaultValue: "Granted"),
+                systemImage: "checkmark.circle.fill"
+            )
                 .foregroundStyle(.green)
                 .font(.caption)
         } else if accessibility.isLimited {
-            Label("Limited", systemImage: "exclamationmark.triangle.fill")
+            Label(
+                L10n.string("settings.permission_limited", defaultValue: "Limited"),
+                systemImage: "exclamationmark.triangle.fill"
+            )
                 .foregroundStyle(.orange)
                 .font(.caption)
-            Button("Fix…") { request() }
+            Button(L10n.string("settings.permission_fix", defaultValue: "Fix…")) { request() }
                 .font(.caption)
         } else {
-            Button("Grant Access") { request() }
+            Button(L10n.string("settings.grant_access", defaultValue: "Grant Access")) { request() }
                 .font(.caption)
         }
     }
@@ -109,22 +125,36 @@ public struct AccessibilityPermissionSettings: View {
 
     private var explainerSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Granting full control")
+            Text(L10n.string("accessibility.explainer_title", defaultValue: "Granting full control"))
                 .font(.headline)
-            Text("macOS 27.3 changed this permission. \(appName) \(purpose)")
-            Text("In System Settings:")
+            Text(L10n.format(
+                "accessibility.explainer_body",
+                defaultValue: "macOS 27.3 changed this permission. %@ %@",
+                appName, purpose
+            ))
+            Text(L10n.string("accessibility.explainer_in_settings", defaultValue: "In System Settings:"))
             VStack(alignment: .leading, spacing: 8) {
-                stepRow(1, "Press + and choose \(appName) under Recently Requested. If it is not listed yet, wait a few seconds and press + again.")
-                stepRow(2, "Choose Override System Protections. Choose Apps looks safer but does not work for this kind of app: reads fail and keystroke taps are silently dropped.")
-                stepRow(3, "Confirm the warnings and enter your password.")
+                stepRow(1, L10n.format(
+                    "accessibility.explainer_step1",
+                    defaultValue: "Press + and choose %@ under Recently Requested. If it is not listed yet, wait a few seconds and press + again.",
+                    appName
+                ))
+                stepRow(2, L10n.string(
+                    "accessibility.explainer_step2",
+                    defaultValue: "Choose Override System Protections. Choose Apps looks safer but does not work for this kind of app: reads fail and keystroke taps are silently dropped."
+                ))
+                stepRow(3, L10n.string(
+                    "accessibility.explainer_step3",
+                    defaultValue: "Confirm the warnings and enter your password."
+                ))
             }
             .font(.callout)
             HStack {
-                Button("Open System Settings") {
+                Button(L10n.string("accessibility.open_settings", defaultValue: "Open System Settings")) {
                     JorvikPermissionWatcher.openSettings(pane: .accessibility)
                 }
                 Spacer()
-                Button("Close") { showingExplainer = false }
+                Button(L10n.string("accessibility.close", defaultValue: "Close")) { showingExplainer = false }
             }
         }
         .padding()
