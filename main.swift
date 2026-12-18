@@ -152,8 +152,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var focusItem: NSStatusItem?
     /// Watches Focus through the unified log. See FocusMonitor.swift.
     let focusMonitor = FocusMonitor()
-    /// Cached `focusProxyEnabled`, on by default when the key is absent.
-    /// Re-read by `applyFocusProxyConfig`.
+    /// Cached `focusProxyEnabled`, off by default when the key is absent:
+    /// the icon substitutes for one the system used to draw, so it is opt-in
+    /// per machine. Re-read by `applyFocusProxyConfig`.
     private var focusProxyEnabled = false
     /// The invisible spacer that does the hiding on macOS 14-26. Not created
     /// at all on macOS 27, where the bar is one window and an over-wide item
