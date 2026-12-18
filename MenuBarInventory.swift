@@ -54,6 +54,15 @@ import ApplicationServices
 /// collapse.
 enum MenuBarInventory {
 
+    /// Accessibility identifiers MenuTidy sets on its OWN status items, so the
+    /// two can be told apart in the inventory. Position cannot do the job:
+    /// which of them sits leftmost depends on where the user has dragged them,
+    /// and the collapse logic anchors on the chevron specifically.
+    enum ItemIdentifier {
+        static let chevron = "MenuTidyChevron"
+        static let focusProxy = "MenuTidyFocusProxy"
+    }
+
     struct Item {
         let bundleIdentifier: String
         let appName: String
@@ -64,6 +73,11 @@ enum MenuBarInventory {
         /// at 378 points on one track. Width is what decides whether an item
         /// straddles the chevron, so it cannot be inferred.
         let width: CGFloat
+        /// The item's Accessibility identifier, read ONLY for MenuTidy's own
+        /// items (see `ItemIdentifier`) and nil for everyone else's. Reading
+        /// it for every app would add an Accessibility round trip per item to
+        /// every sweep for a field almost nothing uses.
+        let identifier: String?
         /// Right edge in global screen coordinates.
         var maxX: CGFloat { x + width }
     }
@@ -199,7 +213,12 @@ enum MenuBarInventory {
 
     /// One app's leftmost item, or nil if it owns none in the snapshot.
     ///
-    /// Used to locate MenuTidy's own chevron. `NSStatusItem`'s button reports a
+    /// NB the chevron lookup does NOT use this any more: MenuTidy owns two
+    /// items now (the chevron and the Focus proxy) and which one is leftmost
+    /// depends on where they sit. See `chevron(in:ofBundleIdentifier:)`.
+    ///
+    /// Used by `systemClock()`'s note below and by anything that genuinely
+    /// wants an app's leftmost item. `NSStatusItem`'s button reports a
     /// window frame, and before macOS 27 that was the truth. It is not on 27:
     /// `CGWindowList` shows MenuTidy owns **no window at the menu bar layer at
     /// all**, because the bar is one Window Server window. AppKit still hands
@@ -217,6 +236,30 @@ enum MenuBarInventory {
     /// window frame, which is wrong by hundreds of points, but it is not live.
     static func item(ofBundleIdentifier bundleIdentifier: String) -> Item? {
         snapshot.filter { $0.bundleIdentifier == bundleIdentifier }.min { $0.x < $1.x }
+    }
+
+    /// MenuTidy's own **chevron** among whatever items the given list holds for
+    /// it — possibly two now: the chevron and the Focus proxy.
+    ///
+    /// Told apart by the Accessibility identifier the buttons carry
+    /// (`ItemIdentifier`), because position cannot: the user can ⌘-drag either
+    /// item anywhere, and picking "leftmost" or "rightmost" would anchor the
+    /// collapse on the wrong icon half the time. Falls back to the leftmost
+    /// item that is not identified as the proxy, which keeps older behaviour
+    /// when AppKit has not surfaced an identifier (the identifiers are new and
+    /// the fallback is what ran before they existed).
+    static func chevron(in items: [Item], ofBundleIdentifier bundleIdentifier: String) -> Item? {
+        let mine = items.filter { $0.bundleIdentifier == bundleIdentifier }
+        if let chevron = mine.first(where: { $0.identifier == ItemIdentifier.chevron }) {
+            return chevron
+        }
+        return mine.first(where: { $0.identifier != ItemIdentifier.focusProxy })
+            ?? mine.min { $0.x < $1.x }
+    }
+
+    /// The chevron in the live snapshot. See `chevron(in:ofBundleIdentifier:)`.
+    static func chevronItem(ofBundleIdentifier bundleIdentifier: String) -> Item? {
+        chevron(in: snapshot, ofBundleIdentifier: bundleIdentifier)
     }
 
     /// Walk the bar now and hand back what is there, **without touching the
@@ -341,8 +384,14 @@ enum MenuBarInventory {
                                             &childValue) == .success,
               let children = childValue as? [AXUIElement] else { return nil }
         // Same rule as the walk: a negative x is an item that is not laid out
-        // in the bar at the moment, not a position.
-        return children.compactMap { position(of: $0)?.x }.filter { $0 >= 0 }.min()
+        // in the bar at the moment, not a position. And the Focus proxy is
+        // not the chevron: when it is up (collapsed, a Focus on) it usually
+        // sits LEFT of the chevron, so "leftmost" would silently start
+        // watching the wrong item. Called with this app's own pid, so the
+        // identifier read costs two items, on a debug-only path.
+        return children
+            .filter { ownItemIdentifier(under: $0, depth: 0) != ItemIdentifier.focusProxy }
+            .compactMap { position(of: $0)?.x }.filter { $0 >= 0 }.min()
     }
 
     /// Find the clock beneath `element`.
@@ -364,6 +413,31 @@ enum MenuBarInventory {
               let children = childValue as? [AXUIElement] else { return nil }
         for child in children {
             if let found = clockElement(under: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    /// The known MenuTidy item identifier beneath `element`, if it carries one.
+    ///
+    /// Same shape as `clockElement` and for the same reason: an item sits
+    /// inside its own `AXGroup`, and the group carries no identifier. Only the
+    /// identifiers in `ItemIdentifier` are of interest, so anything else reads
+    /// as nil and the chevron lookup falls back to position.
+    private static func ownItemIdentifier(under element: AXUIElement, depth: Int) -> String? {
+        guard depth <= 3 else { return nil }
+        var identifier: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXIdentifier" as CFString,
+                                         &identifier) == .success,
+           let identifier = identifier as? String,
+           identifier == ItemIdentifier.chevron || identifier == ItemIdentifier.focusProxy {
+            return identifier
+        }
+        var childValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString,
+                                             &childValue) == .success,
+              let children = childValue as? [AXUIElement] else { return nil }
+        for child in children {
+            if let found = ownItemIdentifier(under: child, depth: depth + 1) { return found }
         }
         return nil
     }
@@ -620,6 +694,7 @@ enum MenuBarInventory {
     /// dropped a merely busy app out of the fast set for good.
     private static func walk(_ apps: [NSRunningApplication]) -> ([Item], Set<pid_t>, Set<pid_t>) {
         let targets = apps.filter { $0.bundleIdentifier != nil && $0.processIdentifier > 0 }
+        let ownBundle = Bundle.main.bundleIdentifier
 
         // Walked concurrently as well as with a timeout. The work is almost
         // entirely waiting on other processes, so doing them one at a time means
@@ -660,6 +735,11 @@ enum MenuBarInventory {
             }
 
             var mine: [Item] = []
+            // Only our OWN items pay for the identifier read. MenuTidy owns
+            // two status items (chevron + Focus proxy) and the collapse logic
+            // has to anchor on the chevron specifically; everyone else's items
+            // are identified by position alone, as before.
+            let readsOwnIdentifier = bundleIdentifier == ownBundle
             for child in children {
                 // A negative x is a real item belonging to a running app that is
                 // not laid out in the bar right now. Treating it as leftmost
@@ -668,7 +748,10 @@ enum MenuBarInventory {
                 mine.append(Item(bundleIdentifier: bundleIdentifier,
                                  appName: app.localizedName ?? bundleIdentifier,
                                  x: origin.x,
-                                 width: size(of: child)?.width ?? 0))
+                                 width: size(of: child)?.width ?? 0,
+                                 identifier: readsOwnIdentifier
+                                     ? ownItemIdentifier(under: child, depth: 0)
+                                     : nil))
             }
             resultLock.lock(); perApp[index] = (mine, app.processIdentifier, false); resultLock.unlock()
         }

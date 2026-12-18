@@ -143,6 +143,18 @@ enum MTDebug {
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var chevronItem: NSStatusItem!
+    /// The Focus proxy: MenuTidy's own copy of the Focus indicator, drawn
+    /// only while a Focus is on. macOS 27 takes the system's away and does
+    /// not give it back (issue #5; confirmed by Jonathan 2026-12-18, whose
+    /// "Focus icon" on expand was Quiescence's); this stands in for it.
+    /// nil whenever it is not wanted — created and removed on demand rather
+    /// than hidden, because a zero-length item still sits in the inventory.
+    var focusItem: NSStatusItem?
+    /// Watches Focus through the unified log. See FocusMonitor.swift.
+    let focusMonitor = FocusMonitor()
+    /// Cached `focusProxyEnabled`, on by default when the key is absent.
+    /// Re-read by `applyFocusProxyConfig`.
+    private var focusProxyEnabled = false
     /// The invisible spacer that does the hiding on macOS 14-26. Not created
     /// at all on macOS 27, where the bar is one window and an over-wide item
     /// pushes nothing — it would just be a second, useless MenuTidy entry in
@@ -263,6 +275,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupCmdKeyMonitor()
         watchForBuriedChevron()
         updateChevronWatcher()
+
+        // The Focus proxy. Watched from launch so a Focus that is already on
+        // is known by the time the first auto-collapse lands 1.5 s later.
+        focusMonitor.onChange = { [weak self] _ in self?.updateFocusItem() }
+        applyFocusProxyConfig()
         // `logChevronMoves` used to be read once here, so writing the key did
         // nothing until the next launch while `debugLogging` applied straight
         // away. MenuTidy is not sandboxed, so an outside `defaults write` does
@@ -331,6 +348,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        focusMonitor.stop()
         expand(startTracking: false)
     }
 
@@ -354,10 +372,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chevronItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         chevronItem.autosaveName = "MenuTidyChevron"
         if let button = chevronItem.button {
+            // Identifies this item in the inventory so the collapse logic can
+            // anchor on it even when the Focus proxy sits left of it. See
+            // MenuBarInventory.ItemIdentifier.
+            button.setAccessibilityIdentifier(MenuBarInventory.ItemIdentifier.chevron)
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             updateIcon()
+        }
+
+        // Seed the Focus proxy's slot just left of the chevron, once, so its
+        // first appearance is deterministic instead of wherever AppKit happens
+        // to put a new item. Lower number = further right (see above).
+        if MenuBarRestriction.isAvailable,
+           UserDefaults.standard.object(forKey: "NSStatusItem Preferred Position MenuTidyFocusProxy") == nil {
+            UserDefaults.standard.set(160, forKey: "NSStatusItem Preferred Position MenuTidyFocusProxy")
         }
 
         // Create spacer second (to the left, among third-party items). Skipped
@@ -478,6 +508,170 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             symbolName: symbolName,
             accessibilityDescription: "MenuTidy"
         )
+    }
+
+    // MARK: Focus proxy
+
+    /// Read the `focusProxyEnabled` setting and bring the monitor and the item
+    /// in line with it. OFF when the key is absent: the icon is a substitute
+    /// for one the system normally draws, and Jonathan's call on 2026-12-18
+    /// was that it must be wanted, not imposed — the Settings toggle turns it
+    /// on per machine.
+    ///
+    /// Gated to macOS 27 (`MenuBarRestriction.isAvailable`) on purpose. There
+    /// the collapse hides the system's Focus indicator and nothing else about
+    /// it, so restoring just that icon is the whole story. On 14-26 a collapse
+    /// hides the entire third-party side of the bar behind the spacer, and a
+    /// single resurrected icon there would be an oddity rather than a fix.
+    func applyFocusProxyConfig() {
+        let defaults = UserDefaults.standard
+        focusProxyEnabled = defaults.bool(forKey: "focusProxyEnabled")
+        if MenuBarRestriction.isAvailable, focusProxyEnabled {
+            focusMonitor.start()
+        } else {
+            focusMonitor.stop()
+        }
+        updateFocusItem()
+    }
+
+    /// The one rule for whether the proxy is on the bar: macOS 27, the
+    /// setting on, and a Focus actually on — collapsed or not.
+    ///
+    /// The first cut hid it on expand, on the premise that Apple's own
+    /// indicator returns and two moons would be wrong. Jonathan corrected
+    /// that premise on 2026-12-18: the crescent visible on expand was
+    /// Quiescence's, not Focus's — on this machine the system's Focus
+    /// indicator does not return on expand at all, so hiding the proxy left
+    /// no Focus icon anywhere. The proxy is the indicator, at all times.
+    ///
+    /// The item is removed rather than hidden because a zero-length status
+    /// item still sits in the Accessibility inventory the collapse logic reads.
+    private func updateFocusItem() {
+        let wantsItem = MenuBarRestriction.isAvailable && focusProxyEnabled
+            && focusMonitor.state != .off
+        if wantsItem {
+            showFocusItem()
+        } else {
+            hideFocusItem()
+        }
+    }
+
+    private func showFocusItem() {
+        if focusItem == nil {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item.autosaveName = "MenuTidyFocusProxy"
+            if let button = item.button {
+                button.setAccessibilityIdentifier(MenuBarInventory.ItemIdentifier.focusProxy)
+                button.target = self
+                button.action = #selector(focusProxyClicked)
+            }
+            focusItem = item
+            MTDebug.log("focus proxy: shown (state: \(focusMonitor.state == .off ? "off" : "on"))")
+        }
+        updateFocusItemIcon()
+    }
+
+    private func hideFocusItem() {
+        guard let item = focusItem else { return }
+        NSStatusBar.system.removeStatusItem(item)
+        focusItem = nil
+        MTDebug.log("focus proxy: hidden")
+    }
+
+    private func updateFocusItemIcon() {
+        guard let button = focusItem?.button else { return }
+        let icon = focusIcon()
+        let image = NSImage(systemSymbolName: icon.symbolName, accessibilityDescription: icon.tooltip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(
+                pointSize: Self.focusProxySymbolPointSize, weight: .regular))
+        button.image = image
+        button.toolTip = icon.tooltip
+    }
+
+    /// The glyph and the tooltip: the active mode's symbol where the system
+    /// exposes one (Work's person.lanyardcard.fill is private to Apple's own
+    /// binaries and falls back to the crescent), the mode's name as the
+    /// tooltip. Shared by the bar icon and the click menu's header so the two
+    /// can never disagree about what is on.
+    private func focusIcon() -> (symbolName: String, tooltip: String) {
+        var symbolName = FocusLog.fallbackSymbolName
+        var tooltip = "Focus"
+        if case let .on(name, modeSymbol) = focusMonitor.state {
+            if let modeSymbol,
+               NSImage(systemSymbolName: modeSymbol, accessibilityDescription: nil) != nil {
+                symbolName = modeSymbol
+            }
+            if let name, !name.isEmpty { tooltip = name }
+        }
+        return (symbolName, tooltip)
+    }
+
+    /// The glyph size, matched to the chevron's (JorvikMenuBarPill's default)
+    /// so the two read as one family.
+    private static let focusProxySymbolPointSize: CGFloat = 15
+
+    /// A click on the proxy opens our own menu, instantly and without a flash:
+    /// what is on, and the two doors out of it.
+    ///
+    /// The first cut drove Control Centre's Focus panel straight from the
+    /// click, and Jonathan's playtest found the base panel flashing before the
+    /// morph into the Focus module jarring. Measured, the flash is Control
+    /// Centre's own open animation: the panel's windows exist 70 ms after the
+    /// press and the Focus tile 82 ms, so there is nothing to speed up, and
+    /// the panel is the only mode UI reachable without entitlements. The menu
+    /// keeps the panel one explicit step away instead. Expanding on click was
+    /// an earlier cut and is wrong twice over: it destroys the proxy, and it
+    /// is not what a click on a Focus icon means. See FocusPanel.swift.
+    @objc private func focusProxyClicked() {
+        MTDebug.log("focus proxy clicked: opening the Focus menu")
+        let menu = buildFocusMenu()
+        focusItem?.menu = menu
+        focusItem?.button?.performClick(nil)
+        DispatchQueue.main.async { [weak self] in
+            self?.focusItem?.menu = nil
+        }
+    }
+
+    /// What the menu says: the active mode as a disabled header, then the two
+    /// doors. No mode list and no toggles live here: the mode database is
+    /// Full Disk Access territory and turning a mode on or off has no
+    /// mechanism at all without entitlements, so anything interactive here
+    /// would end up driving Control Centre's panel anyway — with the flash.
+    private func buildFocusMenu() -> NSMenu {
+        let menu = NSMenu()
+        let icon = focusIcon()
+        let headerTitle: String
+        switch focusMonitor.state {
+        case .off:
+            headerTitle = "Focus is off"
+        case .on(let name, _):
+            headerTitle = name.flatMap { $0.isEmpty ? nil : $0 }.map { "\($0) is on" } ?? "Focus is on"
+        }
+        let header = NSMenuItem(title: headerTitle, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        header.image = NSImage(systemSymbolName: icon.symbolName,
+                               accessibilityDescription: icon.tooltip)
+        menu.addItem(header)
+        menu.addItem(.separator())
+        let panel = NSMenuItem(title: "Focus Panel\u{2026}",
+                               action: #selector(openFocusPanel), keyEquivalent: "")
+        panel.target = self
+        menu.addItem(panel)
+        let settings = NSMenuItem(title: "Focus Settings\u{2026}",
+                                  action: #selector(openFocusSettings), keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
+        return menu
+    }
+
+    @objc private func openFocusPanel() {
+        MTDebug.log("focus menu: Focus Panel chosen")
+        FocusPanel.toggle()
+    }
+
+    @objc private func openFocusSettings() {
+        MTDebug.log("focus menu: Focus Settings chosen")
+        FocusPanel.openSettings()
     }
 
     // MARK: Click Handling
@@ -1218,9 +1412,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// **Still not reproducible on this machine**: every menu bar app here runs
     /// from `/Applications` or `/System`.
     ///
-    /// The test is the **parent directory**, not a prefix. `/Applications/Foo.app`
-    /// is the resolving case; a nested install such as `/Applications/Setapp/Foo.app`
-    /// is not known to resolve and a prefix test would wave it through.
+    /// The test is **under `/Applications`**, not directly in it. Docker
+    /// Desktop's menu bar item is a nested bundle —
+    /// `/Applications/Docker.app/Contents/MacOS/Docker Desktop.app` — and
+    /// macOS 27 resolved its identifier fine: verified on this machine
+    /// 2026-12-18, the whale icon survived a collapse while this app
+    /// complained about it. A direct-parent test raised a false alarm, and a
+    /// complaint that cries wolf is worse than none. Sibling-folder installs
+    /// such as `/Applications/Setapp/Foo.app` pass too; nothing is known
+    /// either way about what the system does with those, and an icon that is
+    /// genuinely dropped is still caught by the keep-check below.
     ///
     /// This app's own identifier is in `keep`, so MenuTidy running from outside
     /// `/Applications` reports itself. That is deliberate and it is the most
@@ -1238,8 +1439,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return keep.sorted().compactMap { identifier -> UnkeepableApp? in
             guard let url = bundleURLs[identifier] else { return nil }
-            let parent = url.deletingLastPathComponent().path
-            guard parent != "/Applications", parent != "/System", !parent.hasPrefix("/System/")
+            let path = url.path
+            guard !path.hasPrefix("/Applications/"), path != "/System", !path.hasPrefix("/System/")
             else { return nil }
             return UnkeepableApp(identifier: identifier, url: url)
         }
@@ -1251,7 +1452,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func logAllowListedAppsInUnusualLocations(_ unkeepable: [UnkeepableApp]) {
         guard MTDebug.enabled, !unkeepable.isEmpty else { return }
         let named = unkeepable.map { "\($0.identifier) at \($0.url.path)" }
-        MTDebug.log("allow-list: \(named.count) app(s) are not installed directly in /Applications, "
+        MTDebug.log("allow-list: \(named.count) app(s) are not under /Applications, "
                     + "which macOS 27 may drop whichever side of the chevron they are on: "
                     + named.joined(separator: "; "))
     }
@@ -1353,11 +1554,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if MenuBarRestriction.isAvailable {
             applyMenuBarRestriction(userInitiated: userInitiated)
             updateIcon()
+            updateFocusItem()
             return      // the off-screen safety check below is a spacer concern only
         }
 
         spacerItem?.length = 10_000
         updateIcon()
+        updateFocusItem()
 
         // Safety: if the chevron got pushed off-screen, undo immediately
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -1410,6 +1613,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             spacerItem?.length = 0
         }
         updateIcon()
+        updateFocusItem()
         if startTracking {
             startAutoCollapseTracking()
         }
@@ -1463,7 +1667,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func chevronRect() -> (x: CGFloat, width: CGFloat)? {
         if MenuBarRestriction.isAvailable,
            let ownIdentifier = Bundle.main.bundleIdentifier,
-           let item = MenuBarInventory.item(ofBundleIdentifier: ownIdentifier) {
+           let item = MenuBarInventory.chevronItem(ofBundleIdentifier: ownIdentifier) {
             let x = item.x
             // Log the disagreement, not just the answer. How far the window
             // frame drifts from where the item was drawn is the only field
@@ -1619,7 +1823,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func walkToConfirmTheClickMissed(at x: CGFloat, wasRightButton: Bool,
                                              ownIdentifier: String) {
         MenuBarInventory.probe { live in
-            guard let mine = live.first(where: { $0.bundleIdentifier == ownIdentifier }),
+            guard let mine = MenuBarInventory.chevron(in: live, ofBundleIdentifier: ownIdentifier),
                   x >= mine.x, x <= mine.maxX else { return }
             MTDebug.log(String(format:
                 "chevron is buried: a %@-click at %.0f fell inside it (%.0f-%.0f) and never arrived. Acting on it here.",
@@ -1925,9 +2129,33 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     name: "Håvard Pedersen",
                     contribution: L10n.string(
                         "credits.havard",
-                        defaultValue: "suggested auto-collapse, and reported the faults that got MenuTidy working on macOS 26 and 27"
+                        defaultValue: "suggested auto-collapse, reported the faults that got MenuTidy working on macOS 26 and 27, and suggested the Focus icon that survives a collapse"
                     ),
                     url: URL(string: "https://github.com/fuzzy76")
+                ),
+                JorvikCredit(
+                    name: "fif7y",
+                    contribution: L10n.string(
+                        "credits.dimble",
+                        defaultValue: "whose Dimble proved the Focus icon's two routes: state from the unified log, and a click that drives Control Centre's Focus panel"
+                    ),
+                    url: URL(string: "https://github.com/fif7y/dimble")
+                ),
+                JorvikCredit(
+                    name: "Toni Förster",
+                    contribution: L10n.string(
+                        "credits.thaw",
+                        defaultValue: "whose Thaw also stands in for the Focus indicator on the menu bar"
+                    ),
+                    url: URL(string: "https://github.com/thaw-app/Thaw")
+                ),
+                JorvikCredit(
+                    name: "mackid1993",
+                    contribution: L10n.string(
+                        "credits.barometer",
+                        defaultValue: "whose Barometer menu bar Focus work came before both"
+                    ),
+                    url: URL(string: "https://github.com/mackid1993/Barometer")
                 ),
                 JorvikCredit(
                     name: "Brian Liu",
@@ -1950,7 +2178,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         JorvikSettingsView.showWindow(appName: "MenuTidy") { [weak self] in
             MenuTidySettingsContent(
                 onPillChanged: { self?.updateIcon() },
-                onAutoCollapseChanged: { self?.autoCollapseSettingsChanged() }
+                onAutoCollapseChanged: { self?.autoCollapseSettingsChanged() },
+                onFocusProxyChanged: { self?.applyFocusProxyConfig() }
             )
         }
     }

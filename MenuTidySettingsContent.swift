@@ -3,6 +3,8 @@ import ApplicationServices
 
 /// App-specific settings sections shown inside JorvikSettingsView:
 ///  - Auto-Collapse (enable + delay)
+///  - The Focus proxy (macOS 27 only; keeps a Focus indicator on the bar
+///    whenever a Focus is on)
 ///  - The app-control permission (JorvikKit's standard section; the caption
 ///    below says what it is for on this Mac)
 ///  - Menu Bar Icon (JorvikKit's standard pill settings)
@@ -23,9 +25,17 @@ import ApplicationServices
 struct MenuTidySettingsContent: View {
     var onPillChanged: () -> Void
     var onAutoCollapseChanged: () -> Void
+    var onFocusProxyChanged: () -> Void
 
     var body: some View {
         MenuTidyAutoCollapseSettings(onChanged: onAutoCollapseChanged)
+
+        // The proxy stands in for an indicator macOS 27 only gives back on
+        // expand, so on 14-26 — where a collapse hides the whole third-party
+        // side of the bar — there is nothing to stand in for.
+        if MenuBarRestriction.isAvailable {
+            MenuTidyFocusProxySettings(onChanged: onFocusProxyChanged)
+        }
 
         AccessibilityPermissionSettings(
             appName: "MenuTidy",
@@ -36,6 +46,31 @@ struct MenuTidySettingsContent: View {
         )
 
         MenuBarPillSettings(onChanged: onPillChanged)
+    }
+}
+
+/// Settings section for the Focus proxy — the macOS 27 counterpart of the
+/// auto-collapse section's story. Backs the `focusProxyEnabled` (Bool)
+/// UserDefaults key, OFF when absent: the icon substitutes for one the system
+/// draws, so it is opt-in per machine (Jonathan, 2026-12-18). The app
+/// re-reads it live via `onChanged`.
+/// Needs no permission: Focus state is read from the unified log, which is
+/// not a TCC service (see FocusMonitor.swift).
+struct MenuTidyFocusProxySettings: View {
+    @State private var enabled = UserDefaults.standard.bool(forKey: "focusProxyEnabled")
+    var onChanged: (() -> Void)?
+
+    var body: some View {
+        Section("Focus Icon") {
+            Toggle("Keep the Focus icon visible", isOn: $enabled)
+                .onChange(of: enabled) { _, newValue in
+                    UserDefaults.standard.set(newValue, forKey: "focusProxyEnabled")
+                    onChanged?()
+                }
+            Text("macOS 27 takes the Focus indicator away and does not give it back. MenuTidy watches Focus through the system log and draws the icon itself whenever a Focus is on, showing the active mode's symbol. Click it to see what is on, and open the Focus panel or Focus settings from its menu.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
