@@ -1540,6 +1540,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 
     func collapse(userInitiated: Bool = true) {
+        // A tooltip left open over an item that is about to be hidden never
+        // fades on macOS 27 — the owner is never told, and the fault is
+        // permanent for that item. Close them before the bar goes away.
+        TooltipSweep.closeOpenMenuBarTooltips()
         isCollapsed = true
         stopAutoCollapseTracking()
         // Collapsing hides the very icons a Reveal panel is listing, so dismiss

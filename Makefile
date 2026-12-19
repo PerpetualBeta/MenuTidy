@@ -16,6 +16,7 @@ SWIFT_FRAMEWORKS := Cocoa ServiceManagement SwiftUI
 SWIFT_SOURCES    := main.swift \
                     MenuBarRestriction.swift \
                     MenuBarInventory.swift \
+                    TooltipSweep.swift \
                     FocusMonitor.swift \
                     FocusPanel.swift \
                     NotchWarning.swift \
