@@ -4,7 +4,7 @@ import ApplicationServices
 /// App-specific settings sections shown inside JorvikSettingsView:
 ///  - Auto-Collapse (enable + delay)
 ///  - The Focus proxy (macOS 27 only; keeps a Focus indicator on the bar
-///    whenever a Focus is on)
+///    at all times: an outline moon off, the active mode's symbol on)
 ///  - The app-control permission (JorvikKit's standard section; the caption
 ///    below says what it is for on this Mac)
 ///  - Menu Bar Icon (JorvikKit's standard pill settings)
@@ -67,7 +67,7 @@ struct MenuTidyFocusProxySettings: View {
                     UserDefaults.standard.set(newValue, forKey: "focusProxyEnabled")
                     onChanged?()
                 }
-            Text("macOS 27 takes the Focus indicator away and does not give it back. MenuTidy watches Focus through the system log and draws the icon itself whenever a Focus is on, showing the active mode's symbol. Click it to see what is on, and open the Focus panel or Focus settings from its menu.")
+            Text("macOS 27 takes the Focus indicator away and does not give it back. MenuTidy watches Focus through the system log and draws the icon itself at all times: an outline moon while Focus is off, the active mode's symbol while it is on. Click it to see what is on, open the Focus panel to turn a Focus on, or jump to Focus settings from its menu.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

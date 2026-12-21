@@ -144,9 +144,12 @@ enum MTDebug {
 class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var chevronItem: NSStatusItem!
     /// The Focus proxy: MenuTidy's own copy of the Focus indicator, drawn
-    /// only while a Focus is on. macOS 27 takes the system's away and does
-    /// not give it back (issue #5; confirmed by Jonathan 2026-12-18, whose
-    /// "Focus icon" on expand was Quiescence's); this stands in for it.
+    /// whenever the setting is on, on or off: an outline moon while no Focus
+    /// is on, the active mode's symbol while one is. macOS 27 takes the
+    /// system's away and does not give it back (issue #5; confirmed by
+    /// Jonathan 2026-12-18, whose "Focus icon" on expand was Quiescence's);
+    /// this stands in for it. Håvard asked for the off state too (issue #5,
+    /// 2026-12-21): the icon then doubles as the door to turning a Focus on.
     /// nil whenever it is not wanted — created and removed on demand rather
     /// than hidden, because a zero-length item still sits in the inventory.
     var focusItem: NSStatusItem?
@@ -535,8 +538,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateFocusItem()
     }
 
-    /// The one rule for whether the proxy is on the bar: macOS 27, the
-    /// setting on, and a Focus actually on — collapsed or not.
+    /// The one rule for whether the proxy is on the bar: macOS 27, and the
+    /// setting on. Focus state does not gate it: the icon is on the bar
+    /// whether a Focus is on or off (Håvard, issue #5, 2026-12-21 — an icon
+    /// that only appears once a Focus is already on cannot help anyone turn
+    /// one on), and the click menu says which state the bar is in.
     ///
     /// The first cut hid it on expand, on the premise that Apple's own
     /// indicator returns and two moons would be wrong. Jonathan corrected
@@ -549,7 +555,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// item still sits in the Accessibility inventory the collapse logic reads.
     private func updateFocusItem() {
         let wantsItem = MenuBarRestriction.isAvailable && focusProxyEnabled
-            && focusMonitor.state != .off
         if wantsItem {
             showFocusItem()
         } else {
@@ -589,15 +594,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.toolTip = icon.tooltip
     }
 
-    /// The glyph and the tooltip: the active mode's symbol where the system
-    /// exposes one (Work's person.lanyardcard.fill is private to Apple's own
-    /// binaries and falls back to the crescent), the mode's name as the
-    /// tooltip. Shared by the bar icon and the click menu's header so the two
-    /// can never disagree about what is on.
+    /// The glyph and the tooltip: an outline moon while Focus is off, the
+    /// active mode's symbol while it is on (Work's person.lanyardcard.fill is
+    /// private to Apple's own binaries and falls back to the crescent), the
+    /// mode's name as the tooltip. The filled moon is reserved for "on", so
+    /// the two states can never look alike on the bar. Shared by the bar icon
+    /// and the click menu's header so the two can never disagree.
     private func focusIcon() -> (symbolName: String, tooltip: String) {
-        var symbolName = FocusLog.fallbackSymbolName
+        var symbolName = "moon"
         var tooltip = "Focus"
         if case let .on(name, modeSymbol) = focusMonitor.state {
+            symbolName = FocusLog.fallbackSymbolName
             if let modeSymbol,
                NSImage(systemSymbolName: modeSymbol, accessibilityDescription: nil) != nil {
                 symbolName = modeSymbol
@@ -612,7 +619,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let focusProxySymbolPointSize: CGFloat = 15
 
     /// A click on the proxy opens our own menu, instantly and without a flash:
-    /// what is on, and the two doors out of it.
+    /// what is on or off, and the two doors out of it.
     ///
     /// The first cut drove Control Centre's Focus panel straight from the
     /// click, and Jonathan's playtest found the base panel flashing before the

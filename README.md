@@ -153,7 +153,7 @@ Other menu bar managers on macOS 27 meet the same wall, for the same reason.
 
 **macOS 27 takes the Focus indicator away and does not give it back.** It does not return when you expand the bar either, so on macOS 27 there is no longer an indicator that tells you a Focus is on.
 
-MenuTidy can draw its own. From 2.4.0 it watches Focus through the system log and draws an icon in the menu bar using the active mode's own symbol, falling back to a crescent. The icon appears whenever a Focus is on, collapsed or expanded, and disappears the moment the Focus ends.
+MenuTidy can draw its own. It watches Focus through the system log and draws an icon in the menu bar. From 2.5.0 the icon is always there: an outline crescent while no Focus is on, the active mode's own symbol (falling back to a filled crescent) while one is. The icon is on the bar collapsed or expanded, and its glyph tells you at a glance whether a Focus is on.
 
 **It is off by default**, because it substitutes for something the system used to draw, so it is an opt-in per machine:
 
@@ -163,9 +163,9 @@ MenuTidy can draw its own. From 2.4.0 it watches Focus through the system log an
 defaults write cc.jorviksoftware.MenuTidy focusProxyEnabled -bool YES
 ```
 
-Clicking the icon opens MenuTidy's own menu: the active mode as a header, then **Focus Panel…** and **Focus Settings…**. Clicking it never expands the bar.
+Clicking the icon opens MenuTidy's own menu: the Focus state as a header, then **Focus Panel…** and **Focus Settings…**. Clicking it never expands the bar. When no Focus is on, the panel is the way to turn one on.
 
-No permission is involved. Focus state comes from the unified log, and reading the log is not a TCC service, so this adds nothing to MenuTidy's permission story. On a machine where the log is refused, some managed setups answer "Must be admin", the icon simply never appears.
+No permission is involved. Focus state comes from the unified log, and reading the log is not a TCC service, so this adds nothing to MenuTidy's permission story. On a machine where the log is refused, some managed setups answer "Must be admin", the icon simply stays the outline crescent and never switches to the mode's symbol.
 
 Raised as [issue #5](https://github.com/PerpetualBeta/MenuTidy/issues/5) by Håvard Pedersen.
 
@@ -226,7 +226,7 @@ Default is 22. **Err low if you change it** — too small only reverts to missin
 
 - **Auto-collapse** — automatically collapse the bar a few seconds after the pointer leaves it (0–999 seconds; 0 = immediately). Off by default; see below
 - **The app-control permission** — the section is named the way the running macOS names the permission: Accessibility through macOS 26, **System & App Protection Override** on macOS 27.3 and later. On macOS 14 to 26 it is required only for **Reveal Hidden Icons**. **On macOS 27 it is required for collapsing to work at all**, because MenuTidy has to work out which icons sit left of the chevron. The row says which applies, and shows live status. On macOS 27.3 and later there is no system prompt: **Grant Access** explains the new flow, which is to add MenuTidy under **+ → Recently Requested** and choose **Override System Protections**. A grant of **Choose Apps** shows as **Limited**: it passes the plain check but fails every read
-- **Focus Icon** — macOS 27 only: MenuTidy draws its own Focus indicator whenever a Focus is on (off by default, see the Focus Icon section above)
+- **Focus Icon** — macOS 27 only: MenuTidy draws its own Focus indicator at all times, an outline crescent when Focus is off and the active mode's symbol when it is on (off by default, see the Focus Icon section above)
 - **Menu bar icon pill** — optional grey background for stronger contrast on busy or wallpaper-tinted menu bars (off by default)
 - **General → Launch at Login** — start MenuTidy automatically when you log in
 
