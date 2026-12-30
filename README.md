@@ -32,6 +32,8 @@
 
 A lightweight macOS menu bar manager that keeps your menu bar clean by collapsing third-party icons out of sight. Click to expand and reveal them when needed.
 
+&nbsp;
+
 <img src="assets/expand-collapse.gif" width="696" alt="MenuTidy collapsing and expanding the menu bar: the icons left of the chevron disappear, the chevron and the kept icons stay">
 
 ## Requirements
