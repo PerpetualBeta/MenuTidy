@@ -1,5 +1,7 @@
 # MenuTidy
 
+A lightweight macOS menu bar manager that keeps your menu bar clean by collapsing third-party icons out of sight. Click to expand and reveal them when needed.
+
 <img src="assets/expand-collapse.gif" width="696" alt="MenuTidy collapsing and expanding the menu bar: the icons left of the chevron disappear, the chevron and the kept icons stay">
 
 > ## macOS 27 works differently
@@ -31,8 +33,6 @@
 >
 > Raised as [issue #4](https://github.com/PerpetualBeta/MenuTidy/issues/4) by a
 > user on the day macOS 27 shipped, and fixed the same day.
-
-A lightweight macOS menu bar manager that keeps your menu bar clean by collapsing third-party icons out of sight. Click to expand and reveal them when needed.
 
 ## Requirements
 
